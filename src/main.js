@@ -37,6 +37,7 @@ import { WebDAVBrowser } from './webdav/webdav-browser.js';
 
 // Server Workspace
 import { WorkspaceBrowser } from './server-workspace/workspace-browser.js';
+import { ensureWorkspaceAuth } from './server-workspace/workspace-auth.js';
 
 // UI
 import '@fontsource/inter';
@@ -318,29 +319,8 @@ sidebar.onOpenFileSelect((file) => {
 
 sidebar.onRecentFileSelect(async (file) => {
   if (file.workspacePath) {
-    let ok = false;
-    try {
-      ok = await workspaceBrowser.client.checkConnection();
-    } catch (e) {
-      if (e.status === 401) {
-        const pwd = prompt('Remote access requires a password:');
-        if (pwd === null) return;
-        workspaceBrowser.client.setPassword(pwd);
-        try {
-          ok = await workspaceBrowser.client.checkConnection();
-        } catch (err2) {
-          if (err2.status === 401) {
-            showToast(t('Incorrect password!'), 'error');
-            return;
-          }
-        }
-      }
-    }
-
-    if (!ok) {
-      showToast(t('Cannot connect to Server Workspace.'), 'error');
-      return;
-    }
+    const ok = await ensureWorkspaceAuth(workspaceBrowser.client);
+    if (!ok) return;
     await openWorkspaceFile(file.workspacePath, file.name);
   } else if (file.webdavPath) {
     showToast(t('Opening WebDAV file directly is not supported yet.'), "error");

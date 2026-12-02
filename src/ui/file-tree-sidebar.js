@@ -4,6 +4,7 @@
  */
 
 import { t } from '../i18n.js';
+import { ensureWorkspaceAuth } from '../server-workspace/workspace-auth.js';
 
 export class FileTreeSidebar {
   /**
@@ -78,6 +79,8 @@ export class FileTreeSidebar {
     
     // State
     this.isVisible = false;
+    this._isLoaded = false;
+    this._hasError = false;
     this.expandedFolders = new Set(['/']); // Root always expanded
     this.width = 250;
     this.element.style.width = `${this.width}px`;
@@ -96,7 +99,7 @@ export class FileTreeSidebar {
   show() {
     this.isVisible = true;
     this.element.style.display = 'flex';
-    if (this.treeContainer.innerHTML === '') {
+    if (!this._isLoaded || this._hasError || this.treeContainer.innerHTML === '') {
       this.loadDirectory('/');
     }
   }
@@ -128,6 +131,8 @@ export class FileTreeSidebar {
       
       // Clear container (if root) or remove loader
       if (path === '/') {
+        this._isLoaded = true;
+        this._hasError = false;
         this.treeContainer.innerHTML = '';
       } else {
         containerEl.innerHTML = ''; // Clear children of folder
@@ -152,8 +157,33 @@ export class FileTreeSidebar {
         containerEl.appendChild(empty);
       }
     } catch (e) {
+      if ((e.status === 401 || e.status === 403) && path === '/') {
+        const authed = await ensureWorkspaceAuth(this.client);
+        if (authed) {
+          return this.loadDirectory('/', containerEl, paddingLeft);
+        }
+      }
+
       if (path === '/') {
-        this.treeContainer.innerHTML = `<div style="padding:10px;color:var(--danger);font-size:13px;">${t('Error loading workspace:')} ${e.message}</div>`;
+        this._hasError = true;
+        this.treeContainer.innerHTML = '';
+        const errBox = document.createElement('div');
+        errBox.style.cssText = 'padding:10px;color:var(--danger);font-size:13px;display:flex;flex-direction:column;gap:8px;align-items:flex-start;';
+        const errText = document.createElement('div');
+        errText.textContent = `${t('Error loading workspace:')} ${e.message}`;
+        const retryBtn = document.createElement('button');
+        retryBtn.className = 'btn btn-primary';
+        retryBtn.style.cssText = 'padding:4px 10px;font-size:12px;';
+        retryBtn.textContent = (e.status === 401 || e.status === 403) ? t('Re-authenticate') : t('Retry');
+        retryBtn.addEventListener('click', async () => {
+          if (e.status === 401 || e.status === 403) {
+            const ok = await ensureWorkspaceAuth(this.client, { forcePrompt: e.status === 401 });
+            if (!ok) return;
+          }
+          this.loadDirectory('/');
+        });
+        errBox.append(errText, retryBtn);
+        this.treeContainer.appendChild(errBox);
       } else {
         containerEl.innerHTML = `<div class="file-tree-item" style="padding-left:${paddingLeft}px;color:var(--danger);">${t('Error')}: ${e.message}</div>`;
       }

@@ -16,6 +16,14 @@ export class WorkspaceClient {
     console.log('[MyPad++] Your unique Client ID is:', this._clientId);
   }
 
+  getPassword() {
+    return this._password;
+  }
+
+  getClientId() {
+    return this._clientId;
+  }
+
   setPassword(pwd) {
     this._password = pwd;
     if (pwd) {
@@ -46,7 +54,14 @@ export class WorkspaceClient {
       err.status = 401;
       throw err;
     }
-    throw new Error(errData.error || `Failed request: ${res.status}`);
+    if (res.status === 403) {
+      const err = new Error(errData?.error || 'FORBIDDEN');
+      err.status = 403;
+      throw err;
+    }
+    const err = new Error(errData?.error || `Failed request: ${res.status}`);
+    err.status = res.status;
+    throw err;
   }
 
   async checkConnection() {
@@ -60,12 +75,20 @@ export class WorkspaceClient {
         return true;
       }
       if (res.status === 401) {
+        this._connected = false;
         const err = new Error('UNAUTHORIZED');
         err.status = 401;
         throw err;
       }
+      if (res.status === 403) {
+        this._connected = false;
+        const errData = await res.json().catch(() => ({}));
+        const err = new Error(errData.error || 'Access Denied: Client ID not authorized');
+        err.status = 403;
+        throw err;
+      }
     } catch (e) {
-      if (e.status === 401) throw e;
+      if (e.status === 401 || e.status === 403) throw e;
       // ignore other errors
     }
     this._connected = false;

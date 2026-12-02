@@ -4,6 +4,7 @@
  */
 
 import { WorkspaceClient } from './workspace-client.js';
+import { ensureWorkspaceAuth } from './workspace-auth.js';
 import { t } from '../i18n.js';
 
 export class WorkspaceBrowser {
@@ -33,35 +34,14 @@ export class WorkspaceBrowser {
   async show(mode = 'open', saveFilename = '') {
     this._mode = mode;
     this._saveFilename = saveFilename;
-    this._overlay.classList.add('visible');
 
-    let ok = false;
-    try {
-      ok = await this.client.checkConnection();
-    } catch (e) {
-      if (e.status === 401) {
-        const pwd = prompt('Remote access requires a password:');
-        if (pwd === null) {
-          this.hide();
-          return;
-        }
-        this.client.setPassword(pwd);
-        try {
-          ok = await this.client.checkConnection();
-        } catch (err2) {
-          if (err2.status === 401) {
-            alert('Incorrect password!');
-          }
-        }
-      }
-    }
-
+    const ok = await ensureWorkspaceAuth(this.client);
     if (!ok) {
-      alert("Failed to connect to the Server Workspace backend. Is node server.js running, or did you enter the wrong password?");
       this.hide();
       return;
     }
 
+    this._overlay.classList.add('visible');
     this._updateFooter();
     this._loadWorkspacesForSearch();
     await this.navigateTo(this._currentPath);
@@ -91,10 +71,30 @@ export class WorkspaceBrowser {
       const items = await this.client.listDirectory(path);
       this._renderFileList(items);
     } catch (e) {
-      this._fileListEl.innerHTML = `<div style="text-align:center;padding:2rem;color:var(--danger);">
-        <p>Failed to load directory</p>
-        <p>${e.message}</p>
-      </div>`;
+      this._fileListEl.innerHTML = '';
+      const errWrap = document.createElement('div');
+      errWrap.style.cssText = 'text-align:center;padding:2rem;color:var(--danger);';
+      const p1 = document.createElement('p');
+      p1.textContent = t('Failed to load directory');
+      const p2 = document.createElement('p');
+      p2.textContent = e.message;
+      errWrap.append(p1, p2);
+
+      if (e.status === 401 || e.status === 403) {
+        const retryBtn = document.createElement('button');
+        retryBtn.className = 'btn btn-primary';
+        retryBtn.style.marginTop = '12px';
+        retryBtn.textContent = t('Re-authenticate');
+        retryBtn.addEventListener('click', async () => {
+          const ok = await ensureWorkspaceAuth(this.client, { forcePrompt: e.status === 401 });
+          if (ok) {
+            await this.navigateTo(this._currentPath);
+          }
+        });
+        errWrap.appendChild(retryBtn);
+      }
+
+      this._fileListEl.appendChild(errWrap);
     } finally {
       this._loading = false;
     }
@@ -237,11 +237,32 @@ export class WorkspaceBrowser {
     const title = document.createElement('span');
     title.className = 'dialog-title';
     title.textContent = 'Server Workspace';
+
+    const headerActions = document.createElement('div');
+    headerActions.style.display = 'flex';
+    headerActions.style.alignItems = 'center';
+    headerActions.style.gap = '6px';
+
+    const authBtn = document.createElement('button');
+    authBtn.className = 'btn btn-ghost';
+    authBtn.style.padding = '4px 8px';
+    authBtn.style.fontSize = '14px';
+    authBtn.title = t('Change Password');
+    authBtn.textContent = '🔑';
+    authBtn.addEventListener('click', async () => {
+      const ok = await ensureWorkspaceAuth(this.client, { forcePrompt: true });
+      if (ok) {
+        this._loadWorkspacesForSearch();
+        await this.navigateTo(this._currentPath);
+      }
+    });
+
     const closeBtn = document.createElement('button');
     closeBtn.className = 'dialog-close';
     closeBtn.innerHTML = '×';
     closeBtn.addEventListener('click', () => this.hide());
-    header.append(title, closeBtn);
+    headerActions.append(authBtn, closeBtn);
+    header.append(title, headerActions);
 
     const body = document.createElement('div');
     body.className = 'dialog-body';
